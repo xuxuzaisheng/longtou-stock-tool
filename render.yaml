@@ -1,0 +1,58 @@
+services:
+  # Python数据服务
+  - type: web
+    name: longtou-python
+    runtime: python
+    buildCommand: pip install -r python-service/requirements.txt
+    startCommand: cd python-service && gunicorn --bind 0.0.0.0:$PORT --workers 1 --timeout 120 app:app
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.9.18"
+      - key: FLASK_ENV
+        value: production
+    plan: free
+
+  # Node.js后端API
+  - type: web
+    name: longtou-backend
+    runtime: node
+    buildCommand: cd backend && npm install
+    startCommand: cd backend && node index.js
+    envVars:
+      - key: NODE_VERSION
+        value: "18.17.1"
+      - key: PYTHON_SERVICE_URL
+        fromService:
+          name: longtou-python
+          type: web
+          property: hosturl
+    plan: free
+
+  # 前端静态站点
+  - type: web
+    name: longtou-frontend
+    runtime: static
+    buildCommand: cd frontend && npm install && npm run build
+    staticPublishPath: frontend/build
+    envVars:
+      - key: REACT_APP_API_BASE
+        fromService:
+          name: longtou-backend
+          type: web
+          property: hosturl
+    plan: free
+
+  # 定时任务：每日16:10收盘数据同步
+  - type: cron
+    name: longtou-daily-sync
+    runtime: node
+    schedule: "10 16 * * 1-5"
+    buildCommand: cd backend && npm install
+    startCommand: cd backend && node -e "const axios=require('axios'); axios.post(process.env.PYTHON_SERVICE_URL+'/api/sync').then(r=>console.log('同步成功')).catch(e=>{console.error('首次失败');setTimeout(()=>{axios.post(process.env.PYTHON_SERVICE_URL+'/api/sync').then(r=>console.log('重试成功')).catch(e=>console.error('重试失败，当日不再执行'))},60000)})"
+    envVars:
+      - key: PYTHON_SERVICE_URL
+        fromService:
+          name: longtou-python
+          type: web
+          property: hosturl
+    plan: free
